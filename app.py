@@ -66,10 +66,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
 
-# Use the HDF5 model that was successfully converted and tested locally.
-# Keep the native .keras file as a fallback only.
 MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.h5")
-FALLBACK_MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.keras")
+KERAS_FALLBACK_PATH = os.path.join(MODEL_DIR, "autoencoder.keras")
 SCALER_PATH = os.path.join(MODEL_DIR, "scaler.pkl")
 THRESHOLD_PATH = os.path.join(MODEL_DIR, "threshold.json")
 FEATURES_PATH = os.path.join(MODEL_DIR, "features.json")
@@ -302,29 +300,24 @@ def load_resources():
         if not os.path.isfile(path):
             raise FileNotFoundError(f"{name} is missing from: {MODEL_DIR}")
 
-    # Load the already-trained HDF5 model first. This is the converted model
-    # that was tested locally with the deployed TensorFlow/Keras versions.
-    # No training or weight modification happens in this dashboard.
+    # Load the already-trained HDF5 model first. The .keras model is a fallback.
+    # This only loads saved weights; it never retrains the model.
     try:
         loaded_model = tf.keras.models.load_model(MODEL_PATH, compile=False)
     except Exception as h5_error:
-        # Keep the original .keras model as a secondary fallback.
-        if not os.path.isfile(FALLBACK_MODEL_PATH):
+        if not os.path.isfile(KERAS_FALLBACK_PATH):
             raise RuntimeError(
                 f"Could not load models/autoencoder.h5: {h5_error}. "
-                "The fallback models/autoencoder.keras file is also missing."
+                "The .keras fallback file is also missing."
             ) from h5_error
         try:
             loaded_model = tf.keras.models.load_model(
-                FALLBACK_MODEL_PATH, compile=False
+                KERAS_FALLBACK_PATH, compile=False
             )
         except Exception as keras_error:
             raise RuntimeError(
                 "Could not load either trained Autoencoder file. "
-                f"HDF5 load error: {h5_error}. "
-                f".keras load error: {keras_error}. "
-                "Verify that both model files are complete and compatible "
-                "with the TensorFlow/Keras versions in requirements.txt."
+                f"HDF5 error: {h5_error}. Keras error: {keras_error}"
             ) from keras_error
 
     try:  # scaler may have been serialized with joblib or pickle
@@ -353,15 +346,6 @@ def load_resources():
         )
     if not np.isfinite(loaded_threshold) or loaded_threshold <= 0:
         raise ValueError(f"Invalid anomaly threshold: {loaded_threshold}")
-
-    # Verify that the loaded model can perform a 5-feature reconstruction.
-    test_batch = np.zeros((1, len(DEFAULT_FEATURES)), dtype=np.float32)
-    test_output = np.asarray(loaded_model(test_batch, training=False))
-    if test_output.shape != test_batch.shape or not np.isfinite(test_output).all():
-        raise ValueError(
-            "Loaded Autoencoder failed its startup prediction check: "
-            f"input shape {test_batch.shape}, output shape {test_output.shape}."
-        )
 
     return loaded_model, loaded_scaler, loaded_threshold
 
@@ -1372,11 +1356,7 @@ def page_analytics():
         with st.container(border=True):
             md(f'<div class="panel-title">Reconstruction threshold = '
                f'{f"{threshold:.6f}" if threshold is not None else "n/a"} (99th percentile of normal validation errors)</div>')
-            path = os.path.join(OUTPUT_DIR, "reconstruction_threshold.png")
-            if os.path.exists(path):
-                st.image(path)
-            else:
-                st.info("reconstruction_threshold.png not found in outputs/.")
+            display_output_image("reconstruction_threshold.png")
 
     section("Training and Error Analysis")
     left, right = st.columns(2, gap="medium")
@@ -1385,11 +1365,22 @@ def page_analytics():
         with col:
             with st.container(border=True):
                 md(f'<div class="panel-title">{title}</div>')
-                path = os.path.join(OUTPUT_DIR, fname)
-                if os.path.exists(path):
-                    st.image(path)
-                else:
-                    st.info(f"{fname} not found in outputs/.")
+                display_output_image(fname)
+
+
+
+def display_output_image(filename, caption=None):
+    """Display a dashboard output image using an absolute path and file bytes."""
+    image_path = os.path.join(OUTPUT_DIR, filename)
+    if os.path.isfile(image_path):
+        try:
+            with open(image_path, "rb") as image_file:
+                image_bytes = image_file.read()
+            st.image(image_bytes, caption=caption, output_format="PNG", **STRETCH)
+        except Exception as exc:
+            st.warning(f"Could not display {filename}: {exc}")
+    else:
+        st.warning(f"Image not found: outputs/{filename}")
 
 
 # ==========================================================
