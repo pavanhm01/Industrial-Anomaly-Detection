@@ -32,6 +32,8 @@ import os
 import json
 import math
 import pickle
+import tempfile
+import zipfile
 from datetime import datetime
 
 import joblib
@@ -83,31 +85,6 @@ try:
 except Exception:
     _ST_VERSION = (1, 0)
 STRETCH = {"width": "stretch"} if _ST_VERSION >= (1, 50) else {"use_container_width": True}
-
-
-def display_output_image(filename, width=None):
-    """Display a repository PNG from outputs/ using its actual file bytes."""
-    image_path = os.path.join(OUTPUT_DIR, filename)
-    if not os.path.isfile(image_path):
-        st.warning(f"{filename} is missing from the outputs folder.")
-        return
-
-    try:
-        with open(image_path, "rb") as image_file:
-            image_bytes = image_file.read()
-
-        if not image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-            st.error(f"{filename} exists, but it is not a valid PNG file.")
-            return
-
-        image_options = {"output_format": "PNG"}
-        if width is not None:
-            image_options["width"] = width
-        else:
-            image_options.update(STRETCH)
-        st.image(image_bytes, **image_options)
-    except Exception as exc:
-        st.error(f"Could not display {filename}: {exc}")
 
 
 # ==========================================================
@@ -322,9 +299,47 @@ def load_resources():
         if not os.path.isfile(path):
             raise FileNotFoundError(f"{name} is missing from: {MODEL_DIR}")
 
-    # compile=False avoids loading training/optimizer configuration. This is
-    # compatible with the existing model, verified with TensorFlow/Keras 2.15.
-    loaded_model = tf.keras.models.load_model(MODEL_PATH, compile=False)
+    # First use the normal Keras loader. If the .keras archive's weights fail
+    # to attach to Dense layers on Streamlit Cloud, rebuild the known 5-16-8-3-
+    # 8-16-5 architecture and load the archive's weights directly. This does
+    # NOT retrain the model; it restores the already-trained weights.
+    try:
+        loaded_model = tf.keras.models.load_model(MODEL_PATH, compile=False)
+    except Exception as primary_error:
+        loaded_model = None
+        try:
+            with zipfile.ZipFile(MODEL_PATH, "r") as archive:
+                weight_member = next(
+                    (name for name in archive.namelist()
+                     if name.endswith("model.weights.h5")),
+                    None,
+                )
+                if weight_member is None:
+                    raise RuntimeError(
+                        "The .keras archive does not contain model.weights.h5."
+                    )
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    extracted_weights = os.path.join(temp_dir, "model.weights.h5")
+                    with archive.open(weight_member) as source, open(extracted_weights, "wb") as target:
+                        target.write(source.read())
+
+                    rebuilt = tf.keras.Sequential([
+                        tf.keras.layers.Input(shape=(len(DEFAULT_FEATURES),)),
+                        tf.keras.layers.Dense(16, activation="relu"),
+                        tf.keras.layers.Dense(8, activation="relu"),
+                        tf.keras.layers.Dense(3, activation="relu"),
+                        tf.keras.layers.Dense(8, activation="relu"),
+                        tf.keras.layers.Dense(16, activation="relu"),
+                        tf.keras.layers.Dense(len(DEFAULT_FEATURES), activation="linear"),
+                    ], name="industrial_anomaly_autoencoder")
+                    rebuilt.load_weights(extracted_weights)
+                    loaded_model = rebuilt
+        except Exception as fallback_error:
+            raise RuntimeError(
+                "Could not load the trained Autoencoder. Standard Keras load failed: "
+                f"{primary_error}. Direct weight restoration also failed: {fallback_error}. "
+                "Check that models/autoencoder.keras is the complete trained model file."
+            ) from fallback_error
 
     try:  # scaler may have been serialized with joblib or pickle
         loaded_scaler = joblib.load(SCALER_PATH)
@@ -1362,7 +1377,11 @@ def page_analytics():
         with st.container(border=True):
             md(f'<div class="panel-title">Reconstruction threshold = '
                f'{f"{threshold:.6f}" if threshold is not None else "n/a"} (99th percentile of normal validation errors)</div>')
-            display_output_image("reconstruction_threshold.png", width=None)
+            path = os.path.join(OUTPUT_DIR, "reconstruction_threshold.png")
+            if os.path.exists(path):
+                st.image(path)
+            else:
+                st.info("reconstruction_threshold.png not found in outputs/.")
 
     section("Training and Error Analysis")
     left, right = st.columns(2, gap="medium")
@@ -1371,7 +1390,11 @@ def page_analytics():
         with col:
             with st.container(border=True):
                 md(f'<div class="panel-title">{title}</div>')
-                display_output_image(fname, width=None)
+                path = os.path.join(OUTPUT_DIR, fname)
+                if os.path.exists(path):
+                    st.image(path)
+                else:
+                    st.info(f"{fname} not found in outputs/.")
 
 
 # ==========================================================
