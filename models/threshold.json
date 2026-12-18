@@ -1,0 +1,5 @@
+{
+    "threshold": 1.7504966281519416,
+    "method": "99th percentile of normal validation reconstruction errors",
+    "percentile": 99
+}
