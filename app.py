@@ -64,7 +64,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
 
-MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.keras")
+MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.h5")
 SCALER_PATH = os.path.join(MODEL_DIR, "scaler.pkl")
 THRESHOLD_PATH = os.path.join(MODEL_DIR, "threshold.json")
 FEATURES_PATH = os.path.join(MODEL_DIR, "features.json")
@@ -289,7 +289,7 @@ def load_resources():
         raise RuntimeError(f"TensorFlow could not be imported: {TF_ERROR}")
 
     required_files = [
-        (MODEL_PATH, "autoencoder.keras"),
+        (MODEL_PATH, "autoencoder.h5"),
         (SCALER_PATH, "scaler.pkl"),
         (THRESHOLD_PATH, "threshold.json"),
     ]
