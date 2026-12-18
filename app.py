@@ -66,7 +66,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
 
-MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.keras")
+# Use the HDF5 model that was successfully converted and tested locally.
+# Keep the native .keras file as a fallback only.
+MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.h5")
+FALLBACK_MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.keras")
 SCALER_PATH = os.path.join(MODEL_DIR, "scaler.pkl")
 THRESHOLD_PATH = os.path.join(MODEL_DIR, "threshold.json")
 FEATURES_PATH = os.path.join(MODEL_DIR, "features.json")
@@ -291,7 +294,7 @@ def load_resources():
         raise RuntimeError(f"TensorFlow could not be imported: {TF_ERROR}")
 
     required_files = [
-        (MODEL_PATH, "autoencoder.keras"),
+        (MODEL_PATH, "autoencoder.h5"),
         (SCALER_PATH, "scaler.pkl"),
         (THRESHOLD_PATH, "threshold.json"),
     ]
@@ -299,47 +302,30 @@ def load_resources():
         if not os.path.isfile(path):
             raise FileNotFoundError(f"{name} is missing from: {MODEL_DIR}")
 
-    # First use the normal Keras loader. If the .keras archive's weights fail
-    # to attach to Dense layers on Streamlit Cloud, rebuild the known 5-16-8-3-
-    # 8-16-5 architecture and load the archive's weights directly. This does
-    # NOT retrain the model; it restores the already-trained weights.
+    # Load the already-trained HDF5 model first. This is the converted model
+    # that was tested locally with the deployed TensorFlow/Keras versions.
+    # No training or weight modification happens in this dashboard.
     try:
         loaded_model = tf.keras.models.load_model(MODEL_PATH, compile=False)
-    except Exception as primary_error:
-        loaded_model = None
-        try:
-            with zipfile.ZipFile(MODEL_PATH, "r") as archive:
-                weight_member = next(
-                    (name for name in archive.namelist()
-                     if name.endswith("model.weights.h5")),
-                    None,
-                )
-                if weight_member is None:
-                    raise RuntimeError(
-                        "The .keras archive does not contain model.weights.h5."
-                    )
-                with tempfile.TemporaryDirectory() as temp_dir:
-                    extracted_weights = os.path.join(temp_dir, "model.weights.h5")
-                    with archive.open(weight_member) as source, open(extracted_weights, "wb") as target:
-                        target.write(source.read())
-
-                    rebuilt = tf.keras.Sequential([
-                        tf.keras.layers.Input(shape=(len(DEFAULT_FEATURES),)),
-                        tf.keras.layers.Dense(16, activation="relu"),
-                        tf.keras.layers.Dense(8, activation="relu"),
-                        tf.keras.layers.Dense(3, activation="relu"),
-                        tf.keras.layers.Dense(8, activation="relu"),
-                        tf.keras.layers.Dense(16, activation="relu"),
-                        tf.keras.layers.Dense(len(DEFAULT_FEATURES), activation="linear"),
-                    ], name="industrial_anomaly_autoencoder")
-                    rebuilt.load_weights(extracted_weights)
-                    loaded_model = rebuilt
-        except Exception as fallback_error:
+    except Exception as h5_error:
+        # Keep the original .keras model as a secondary fallback.
+        if not os.path.isfile(FALLBACK_MODEL_PATH):
             raise RuntimeError(
-                "Could not load the trained Autoencoder. Standard Keras load failed: "
-                f"{primary_error}. Direct weight restoration also failed: {fallback_error}. "
-                "Check that models/autoencoder.keras is the complete trained model file."
-            ) from fallback_error
+                f"Could not load models/autoencoder.h5: {h5_error}. "
+                "The fallback models/autoencoder.keras file is also missing."
+            ) from h5_error
+        try:
+            loaded_model = tf.keras.models.load_model(
+                FALLBACK_MODEL_PATH, compile=False
+            )
+        except Exception as keras_error:
+            raise RuntimeError(
+                "Could not load either trained Autoencoder file. "
+                f"HDF5 load error: {h5_error}. "
+                f".keras load error: {keras_error}. "
+                "Verify that both model files are complete and compatible "
+                "with the TensorFlow/Keras versions in requirements.txt."
+            ) from keras_error
 
     try:  # scaler may have been serialized with joblib or pickle
         loaded_scaler = joblib.load(SCALER_PATH)
@@ -367,6 +353,15 @@ def load_resources():
         )
     if not np.isfinite(loaded_threshold) or loaded_threshold <= 0:
         raise ValueError(f"Invalid anomaly threshold: {loaded_threshold}")
+
+    # Verify that the loaded model can perform a 5-feature reconstruction.
+    test_batch = np.zeros((1, len(DEFAULT_FEATURES)), dtype=np.float32)
+    test_output = np.asarray(loaded_model(test_batch, training=False))
+    if test_output.shape != test_batch.shape or not np.isfinite(test_output).all():
+        raise ValueError(
+            "Loaded Autoencoder failed its startup prediction check: "
+            f"input shape {test_batch.shape}, output shape {test_output.shape}."
+        )
 
     return loaded_model, loaded_scaler, loaded_threshold
 
