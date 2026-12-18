@@ -1,0 +1,2 @@
+Air Temperature (K),Process Temperature (K),Rotational Speed (rpm),Torque (Nm),Tool Wear (min),Reconstruction Error,Threshold,Prediction
+300.0,310.0,1500,40.0,100,0.08466608913000441,1.7504966281519416,Normal
