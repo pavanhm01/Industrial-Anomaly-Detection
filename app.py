@@ -64,7 +64,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
 
-MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.h5")
+MODEL_PATH = os.path.join(MODEL_DIR, "autoencoder.keras")
 SCALER_PATH = os.path.join(MODEL_DIR, "scaler.pkl")
 THRESHOLD_PATH = os.path.join(MODEL_DIR, "threshold.json")
 FEATURES_PATH = os.path.join(MODEL_DIR, "features.json")
@@ -83,6 +83,31 @@ try:
 except Exception:
     _ST_VERSION = (1, 0)
 STRETCH = {"width": "stretch"} if _ST_VERSION >= (1, 50) else {"use_container_width": True}
+
+
+def display_output_image(filename, width=None):
+    """Display a repository PNG from outputs/ using its actual file bytes."""
+    image_path = os.path.join(OUTPUT_DIR, filename)
+    if not os.path.isfile(image_path):
+        st.warning(f"{filename} is missing from the outputs folder.")
+        return
+
+    try:
+        with open(image_path, "rb") as image_file:
+            image_bytes = image_file.read()
+
+        if not image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            st.error(f"{filename} exists, but it is not a valid PNG file.")
+            return
+
+        image_options = {"output_format": "PNG"}
+        if width is not None:
+            image_options["width"] = width
+        else:
+            image_options.update(STRETCH)
+        st.image(image_bytes, **image_options)
+    except Exception as exc:
+        st.error(f"Could not display {filename}: {exc}")
 
 
 # ==========================================================
@@ -289,7 +314,7 @@ def load_resources():
         raise RuntimeError(f"TensorFlow could not be imported: {TF_ERROR}")
 
     required_files = [
-        (MODEL_PATH, "autoencoder.h5"),
+        (MODEL_PATH, "autoencoder.keras"),
         (SCALER_PATH, "scaler.pkl"),
         (THRESHOLD_PATH, "threshold.json"),
     ]
@@ -1337,11 +1362,7 @@ def page_analytics():
         with st.container(border=True):
             md(f'<div class="panel-title">Reconstruction threshold = '
                f'{f"{threshold:.6f}" if threshold is not None else "n/a"} (99th percentile of normal validation errors)</div>')
-            path = os.path.join(OUTPUT_DIR, "reconstruction_threshold.png")
-            if os.path.exists(path):
-                st.image(path)
-            else:
-                st.info("reconstruction_threshold.png not found in outputs/.")
+            display_output_image("reconstruction_threshold.png", width=None)
 
     section("Training and Error Analysis")
     left, right = st.columns(2, gap="medium")
@@ -1350,11 +1371,7 @@ def page_analytics():
         with col:
             with st.container(border=True):
                 md(f'<div class="panel-title">{title}</div>')
-                path = os.path.join(OUTPUT_DIR, fname)
-                if os.path.exists(path):
-                    st.image(path)
-                else:
-                    st.info(f"{fname} not found in outputs/.")
+                display_output_image(fname, width=None)
 
 
 # ==========================================================
